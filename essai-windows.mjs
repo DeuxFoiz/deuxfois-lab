@@ -2,9 +2,9 @@
  * Essai de Deuxfois lab sur un vrai Windows : installer, discuter, ouvrir un terminal, fermer, comme quelqu'un qui le télécharge.
  * Un faux modèle répond sur la machine ; aucune clé, aucune donnée personnelle. Chaque situation est jugée à part : une panne n'arrête pas les autres.
  *
- *   node essai-windows.mjs --app <programme installé> --dans <dossier vide> [--situation <1 à 5>]
+ *   node essai-windows.mjs --app <programme installé> --dans <dossier vide> [--situation <1 à 13>]
  *
- * `--situation` : celle-là seulement, après la première configuration ; cinq machines les jouent alors en même temps.
+ * `--situation` : celle-là seulement, après la première configuration ; treize machines les jouent alors en même temps.
  */
 import { execFile, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,8 @@ const dossiers = Object.fromEntries(['profil', 'maison', 'notes', 'captures'].ma
 for (const dossier of Object.values(dossiers)) mkdirSync(dossier, { recursive: true });
 const OUVRIR_MS = 60_000, FERMER_MS = 30_000, FICHIER_TENU_MS = 1_200;
 const resultats = [];
+/** Les erreurs internes de la page pendant la situation en cours : relevées, sans la faire échouer. */
+const alertes = new Set();
 const seule = process.argv.includes('--situation') ? process.argv[process.argv.indexOf('--situation') + 1] : undefined;
 
 const executer = promisify(execFile);
@@ -43,6 +45,12 @@ const modele = createServer((req, res) => {
     if (!JSON.parse(texte).stream) { json({ ...commun, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: REPONSE }, finish_reason: 'stop' }], usage }); return; }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const dire = (delta, fin = null) => res.write(`data: ${JSON.stringify({ ...commun, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: fin }], ...(fin ? { usage } : {}) })}\n\n`);
+    const messages = JSON.parse(texte).messages ?? [], derniere = JSON.stringify(messages.findLast(({ role }) => role === 'user') ?? '');
+    if (derniere.includes('longue réponse')) {
+      let i = 0; dire({ role: 'assistant', content: '' });
+      const debit = setInterval(() => { for (let n = 0; n < 20; n++) dire({ content: `mot ${i++} ` }); if (i >= 2000) { clearInterval(debit); dire({}, 'stop'); res.end('data: [DONE]\n\n'); } }, 20);
+      req.on('close', () => clearInterval(debit)); return;
+    }
     dire({ role: 'assistant', content: REPONSE }); dire({}, 'stop'); res.end('data: [DONE]\n\n');
   });
 });
@@ -69,6 +77,8 @@ async function ouvrir() {
     navigateur = await chromium.connectOverCDP(`http://127.0.0.1:${portCdp}`);
     const page = await attendre(() => navigateur.contexts()[0].pages().find(une => une.url() === `http://127.0.0.1:${portRA}/`), 'la fenêtre');
     page.setDefaultTimeout(20_000);
+    const noter = texte => { if (alertes.size < 30) alertes.add(String(texte).slice(0, 400)); };
+    page.on('pageerror', error => noter(`exception : ${error.stack ?? error.message}`)); page.on('console', dit => { if (dit.type() === 'error') noter(`console : ${dit.text()} ${dit.location().url ?? ''}`); });
     await page.locator('.atelier-dock .dv-tab:visible, #ra-accueil').first().waitFor();
     // À la réouverture, « Quoi de neuf » se pose sur l'atelier : on le ferme comme le ferait une personne.
     if (!await page.locator('#ra-accueil').count()) await page.getByRole('button', { name: /^C.est parti$/ }).click({ timeout: 4_000 }).catch(() => undefined);
@@ -139,17 +149,18 @@ const terminauxMalPlaces = page => page.evaluate(() => [...document.querySelecto
 async function situation(nom, faire) {
   // La première prépare les autres : elle se joue toujours.
   if (seule && !nom.startsWith('1 ') && !nom.startsWith(`${seule} `)) return;
-  const debut = Date.now(); let ouverte;
+  const debut = Date.now(); let ouverte; alertes.clear();
   try {
     const note = await faire(async () => { ouverte = await ouvrir(); return ouverte; });
     resultats.push({ nom, reussi: true, secondes: Math.round((Date.now() - debut) / 1000), ...(note ? { note } : {}) });
   } catch (error) {
     await ecran(`ECHEC ${nom}`);
-    resultats.push({ nom, reussi: false, secondes: Math.round((Date.now() - debut) / 1000), raison: String(error.message).slice(0, 1500), application: ouverte?.sortie().slice(-1500) });
+    resultats.push({ nom, reussi: false, secondes: Math.round((Date.now() - debut) / 1000), raison: String(error.message).slice(0, 6000), application: ouverte?.sortie().slice(-1500) });
   } finally {
     await ouverte?.navigateur.close().catch(() => undefined);
     if (ouverte) await tuer(ouverte.enfant);
     await pause(1500);
+    if (alertes.size) resultats.at(-1).alertes = [...alertes];
     console.log(JSON.stringify(resultats.at(-1), null, 2));
   }
 }
@@ -223,6 +234,151 @@ await situation('5 fermeture avec un moteur bloqué', async demarrer => {
     if (tour > 1) await powershell(`Add-Type -AssemblyName System.Windows.Forms; $null=(New-Object -ComObject WScript.Shell).AppActivate(${enfant.pid}); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')`).catch(() => undefined);
   }
   throw new Error('Aucune réponse ne permet de fermer la fenêtre.');
+});
+
+// --- Un peu de tout, et la charge
+const NOTE = '.atelier-note .cm-content:visible';
+const gabarit = async (largeur, hauteur) => { await powershell(`Add-Type -Name F -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h,int x,int y,int l,int a,bool r);'; $null=[W.F]::MoveWindow((Get-Process | Where-Object { $_.MainWindowTitle -and $_.Path -eq '${app}' } | Select-Object -First 1).MainWindowHandle,0,0,${largeur},${hauteur},$true)`); await pause(500); };
+/** Les textes dessinés l'un sur l'autre, et ceux qu'une colonne trop étroite met une lettre par ligne. */
+const textesIllisibles = page => page.evaluate(() => {
+  const vus = [], marche = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = marche.nextNode());) {
+    const mot = n.textContent.trim(), hote = n.parentElement;
+    if (mot.length < 4 || !hote?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const plage = document.createRange(); plage.selectNodeContents(n);
+    const r = plage.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+    const dessus = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!dessus || !(hote.contains(dessus) || dessus.contains(hote))) continue;
+    vus.push({ mot: mot.slice(0, 40), hote, r, corps: parseFloat(getComputedStyle(hote).fontSize) });
+  }
+  const mal = vus.filter(({ r, corps, mot }) => r.width < corps * 1.5 && r.height > corps * 4 && mot.length > 5).map(({ mot }) => `une lettre par ligne : « ${mot} »`);
+  for (const [i, a] of vus.entries()) for (const b of vus.slice(i + 1)) {
+    if (a.hote === b.hote || a.hote.contains(b.hote) || b.hote.contains(a.hote)) continue;
+    const l = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+    if (l > 6 && h > 6 && l * h > 0.25 * Math.min(a.r.width * a.r.height, b.r.width * b.r.height)) mal.push(`superposés : « ${a.mot} » et « ${b.mot} »`);
+  }
+  return [...new Set(mal)].slice(0, 8);
+});
+const ecrireUneNote = async (page, texte) => {
+  await commande(page, 'Créer une note');
+  const champ = page.locator('.atelier-note .cm-content[aria-label*="Sans titre"]:visible').last();
+  await champ.click(); await page.keyboard.insertText(texte); return champ;
+};
+const notesSurLeDisque = () => readdirSync(dossiers.notes, { recursive: true }).map(String).filter(nom => nom.endsWith('.md') && !/(^|[\\/])\./.test(nom));
+
+await situation('6 tous les écrans, large et étroit', async demarrer => {
+  const { page } = await demarrer(), mal = [];
+  const ecrans = ['Ouvrir l’Accueil', 'Ouvrir les projets', 'Ouvrir le Kanban de tous les projets', 'Ouvrir la Bibliothèque', 'Ouvrir le Flux', 'Ouvrir le graphe des connaissances', 'Toutes les discussions', 'Ouvrir la page Artefacts', 'Ouvrir la page Assets', 'Ouvrir la page Connaissance', 'Ouvrir la page Attention', 'Ouvrir la page Automatisations', 'Ouvrir la page Nuits', 'Ouvrir la page Système', 'Ouvrir la page Modèles', 'Ouvrir la page Coffre', 'Ouvrir la page Agents', 'Ouvrir la page Workflows', 'Ouvrir la page Journaux', 'Créer une note', 'Chercher partout', 'Raccourcis clavier', 'Configuration'];
+  for (const [largeur, hauteur] of [[1024, 720], [800, 600]]) {
+    await gabarit(largeur, hauteur);
+    for (const nom of ecrans) {
+      try {
+        await commande(page, nom); await pause(900);
+        const textes = await textesIllisibles(page); if (textes.length) mal.push(`${nom}, ${largeur} : ${textes.join(' ; ')}`);
+      } catch (error) { mal.push(`${nom}, ${largeur} : ${error.message.split('\n')[0]}`); await page.keyboard.press('Escape'); }
+      await page.screenshot({ path: join(dossiers.captures, `6-${largeur}-${nomDeFichier(nom)}.jpg`), type: 'jpeg', quality: 60 }).catch(() => undefined);
+    }
+  }
+  if (mal.length) throw new Error(mal.join('\n'));
+});
+await situation('7 notes : écrire, renommer, rouvrir, corbeille', async demarrer => {
+  let ouverte = await demarrer(), { page } = ouverte;
+  await ecrireUneNote(page, '# Café à l’été\n\nUne note écrite sous Windows : é à ç ñ 日本 🙂');
+  await page.keyboard.press('Control+s');
+  await pause(1500); await ecran('7 enregistrer');
+  const champ = page.locator('dialog[open] input:visible').first();
+  if (await champ.count()) { await champ.fill('Café à l’été'); await page.keyboard.press('Enter'); }
+  await attendre(() => notesSurLeDisque().some(nom => readFileSync(join(dossiers.notes, nom), 'utf8').includes('日本')), 'la note sur le disque');
+  // Des noms que Windows refuse : l'application doit le dire, pas perdre la note.
+  for (const nom of ['CON', 'a:b', 'point.']) {
+    await ecrireUneNote(page, `Nom difficile ${nom}`); await page.keyboard.press('Control+s'); await pause(800);
+    const boite = page.locator('dialog[open] input:visible').first();
+    if (await boite.count()) { await boite.fill(nom); await page.keyboard.press('Enter'); await pause(1200); }
+    await ecran(`7 nom ${nom}`);
+    await page.keyboard.press('Escape'); await pause(300);
+  }
+  // Un autre programme change la note ouverte.
+  const la = join(dossiers.notes, notesSurLeDisque().find(nom => readFileSync(join(dossiers.notes, nom), 'utf8').includes('日本')));
+  writeFileSync(la, `${readFileSync(la, 'utf8')}\n\nAjout du dehors.`);
+  await pause(2500); await ecran('7 change dehors');
+  console.log('Notes sur le disque :', JSON.stringify(notesSurLeDisque()));
+});
+await situation('8 charge : discussions', async demarrer => {
+  const ouverte = await demarrer(), { page } = ouverte;
+  for (let i = 1; i <= 25; i++) {
+    await envoyer(page, `Message de charge ${i}.`);
+    await attendre(async () => await page.getByText(REPONSE, { exact: true }).count() >= 1, `réponse ${i}`);
+    await attendre(async () => !await page.getByRole('button', { name: /^Arrêter l.exécution/ }).count(), `fin du tour ${i}`, 30_000);
+  }
+  for (const i of [1, 13, 25]) await ecrite(`Message de charge ${i}.`);
+  await envoyer(page, 'Donne une longue réponse.');
+  await page.getByText('mot 1999').first().waitFor({ timeout: 60_000 });
+  for (let i = 1; i <= 6; i++) { await commande(page, 'Nouvelle discussion'); await pause(400); await envoyer(page, `Discussion neuve ${i}`); }
+  for (const i of [1, 6]) await ecrite(`Discussion neuve ${i}`);
+  await ecran('8 apres la charge');
+  return fermerParLaCroix(ouverte);
+});
+await situation('9 charge : terminaux', async demarrer => {
+  const ouverte = await demarrer(), { page } = ouverte;
+  for (let i = 0; i < 8; i++) await ouvrirUnTerminal(page);
+  await page.locator('.atelier-terminal:visible .xterm').last().click();
+  await page.keyboard.insertText('for /L %i in (1,1,20000) do @echo ligne %i'); await page.keyboard.press('Enter');
+  await attendre(async () => (await page.locator('.atelier-terminal:visible').last().innerText()).includes('ligne 20000'), 'la fin des 20 000 lignes', 90_000);
+  await ecran('9 huit terminaux');
+  await page.keyboard.insertText('exit'); await page.keyboard.press('Enter'); await pause(1500);
+  await ecran('9 apres exit');
+  const note = await fermerParLaCroix(ouverte);
+  const restes = await powershell(`(Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'cmd.exe','OpenConsole.exe' -and $_.CreationDate -gt (Get-Date).AddMinutes(-4) -and $_.CommandLine -notlike '*runner*' } | ForEach-Object { $_.Name + ' ' + $_.ProcessId }) -join ', '`);
+  return `${note} ; programmes restants : ${restes || 'aucun'}`;
+});
+await situation('10 ouvrir et fermer six fois, et deux à la fois', async demarrer => {
+  const temps = [];
+  for (let i = 0; i < 6; i++) { const debut = Date.now(), ouverte = await demarrer(); const pret = Date.now() - debut; temps.push(`${pret} ms, ${await fermerParLaCroix(ouverte)}`); await ouverte.navigateur.close().catch(() => undefined); }
+  const ouverte = await demarrer();
+  const seconde = spawn(app, [`--user-data-dir=${dossiers.profil}`], { env, cwd: base, stdio: 'ignore' });
+  if (!await partie(seconde, 15_000)) throw new Error('Un second lancement ne rend pas la main à la fenêtre ouverte.');
+  await ouverte.page.locator('.atelier-dock').first().waitFor();
+  await fermerParLaCroix(ouverte);
+  return temps.join(' | ');
+});
+await situation('11 moteur tué, puis redémarré', async demarrer => {
+  const ouverte = await demarrer(), { page, enfant, navigateur } = ouverte;
+  await powershell(`Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${enfant.pid} -and $_.CommandLine -like '*moteur.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
+  const bouton = await attendre(async () => { for (const une of navigateur.contexts()[0].pages()) { const b = une.getByRole('button', { name: 'Redémarrer le moteur' }); if (await b.count().catch(() => 0)) return b; } }, 'l’écran « Le moteur s’est arrêté »');
+  await ecran('11 moteur arrete'); await bouton.click();
+  await attendre(async () => { for (const une of navigateur.contexts()[0].pages()) if (await une.locator('.atelier-dock .dv-tab:visible').count().catch(() => 0)) return true; }, 'l’atelier de retour', 40_000);
+  await pause(1500); await ecran('11 de retour');
+  await envoyer(navigateur.contexts()[0].pages().find(une => une.url().startsWith('http')) ?? page, 'Après le redémarrage');
+  await ecrite('Après le redémarrage');
+  return fermerParLaCroix(ouverte);
+});
+await situation('12 grand dossier aux noms accentués', async demarrer => {
+  // Deux mille notes, des espaces, des accents, un chemin long.
+  for (let d = 0; d < 40; d++) { const dossier = join(dossiers.notes, `Été n° ${d} à trier`, 'sous dossier'.repeat(d === 0 ? 8 : 1)); mkdirSync(dossier, { recursive: true }); for (let i = 0; i < 50; i++) writeFileSync(join(dossier, `Idée ${d}-${i}.md`), `# Idée ${d}-${i}\n\nLe mot aiguille${d * 50 + i} est ici. [[Idée ${d}-${(i + 1) % 50}]]\n`); }
+  const debut = Date.now(), ouverte = await demarrer(), { page } = ouverte, pret = Date.now() - debut;
+  await page.getByRole('button', { name: /Chercher ou ouvrir/ }).click();
+  await page.locator('.atelier-palette input').fill('Idée 39-49');
+  const trouve = Date.now(); await page.locator('.atelier-palette').getByText('Idée 39-49').first().waitFor({ timeout: 60_000 });
+  const fichier = Date.now() - trouve; await page.keyboard.press('Enter');
+  await page.locator(NOTE).filter({ hasText: 'aiguille1999' }).first().waitFor(); await ecran('12 note ouverte');
+  await page.getByRole('button', { name: /Chercher ou ouvrir/ }).click();
+  await page.locator('.atelier-palette input').fill('%aiguille1234');
+  const cherche = Date.now(); await page.locator('.atelier-palette').getByText(/Idée 24-34/).first().waitFor({ timeout: 60_000 }); const texte = Date.now() - cherche;
+  await page.keyboard.press('Escape'); await commande(page, 'Ouvrir le graphe des connaissances'); await pause(4000); await ecran('12 graphe');
+  return `ouverte en ${pret} ms, fichier trouvé en ${fichier} ms, texte en ${texte} ms, ${await fermerParLaCroix(ouverte)}`;
+});
+await situation('13 fichiers tenus pendant toute la séance', async demarrer => {
+  // Un antivirus nerveux : chaque fichier écrit est aussitôt rouvert, sans laisser le remplacer, un tiers de seconde.
+  const guet = spawn('powershell.exe', ['-NoProfile', '-Command', `$fin=(Get-Date).AddSeconds(70); while((Get-Date) -lt $fin){ foreach($f in Get-ChildItem '${dossiers.maison}','${dossiers.notes}','${dossiers.profil}' -Recurse -File -Force -Include *.json,*.md -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 8){ try{ $s=[IO.File]::Open($f.FullName,'Open','Read','ReadWrite'); Start-Sleep -Milliseconds 330; $s.Close() }catch{} } }`], { stdio: 'ignore' });
+  try {
+    const ouverte = await demarrer(), { page } = ouverte;
+    for (let i = 1; i <= 5; i++) { await envoyer(page, `Sous l’antivirus ${i}`); await ecrite(`Sous l’antivirus ${i}`); await pause(800); }
+    for (const nom of ['Configuration', 'Ouvrir la page Coffre', 'Ouvrir les projets']) { await commande(page, nom); await pause(700); }
+    await ecran('13 sous antivirus');
+    const erreurs = await page.getByText(/EPERM|EBUSY|EACCES|operation not permitted/).allInnerTexts();
+    if (erreurs.length) throw new Error(`Erreurs à l’écran : ${erreurs.join(' | ').slice(0, 800)}`);
+    return fermerParLaCroix(ouverte);
+  } finally { guet.kill(); }
 });
 
 modele.close(); modele.closeAllConnections();

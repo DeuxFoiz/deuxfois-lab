@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        situation: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        situation: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +35,7 @@ jobs:
         run: |
           gh release download $env:VERSION --repo $env:GITHUB_REPOSITORY --pattern '*-installeur-x64.exe' --dir telecharge
           if ($LASTEXITCODE) { exit 1 }
-          npm install --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.60.0
+          npm install --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
       - name: Installer
         shell: pwsh
         run: |

@@ -2,9 +2,9 @@
  * Essai de Deuxfois lab sur un vrai Windows : installer, discuter, ouvrir un terminal, fermer, comme quelqu'un qui le télécharge.
  * Un faux modèle répond sur la machine ; aucune clé, aucune donnée personnelle. Chaque situation est jugée à part : une panne n'arrête pas les autres.
  *
- *   node essai-windows.mjs --app <programme installé> --dans <dossier vide> [--situation <1 à 13>]
+ *   node essai-windows.mjs --app <programme installé> --dans <dossier vide> [--situation <1 à 14>]
  *
- * `--situation` : celle-là seulement, après la première configuration ; treize machines les jouent alors en même temps.
+ * `--situation` : celle-là seulement, après la première configuration ; les machines les jouent alors en même temps.
  */
 import { execFile, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -401,6 +401,50 @@ await situation('13 fichiers tenus pendant toute la séance', async demarrer => 
     if (erreurs.length) throw new Error(`Erreurs à l’écran : ${erreurs.join(' | ').slice(0, 800)}`);
     return fermerParLaCroix(ouverte);
   } finally { guet.kill(); }
+});
+
+await situation('14 navigateur : télécharger, cliquer, écrire, se connecter', async demarrer => {
+  // Un faux site, sur la machine : il note ce qui lui arrive.
+  const recu = { pages: 0, clics: 0, texte: '', connecte: false }; let donner = false;
+  const site = createServer((req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://site');
+    if (pathname === '/clic') recu.clics++;
+    if (pathname === '/texte') recu.texte = searchParams.get('t');
+    if (pathname !== '/') { res.writeHead(204).end(); return; }
+    recu.pages++; if (/compte=ami/.test(req.headers.cookie ?? '')) recu.connecte = true;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...(donner ? { 'Set-Cookie': 'compte=ami; Path=/' } : {}) })
+      .end(`<title>Faux site</title><body style="margin:0;font:40px sans-serif"><input style="position:fixed;inset:0;width:100%;height:100%;font:inherit;text-align:center" placeholder="Faux site" onclick="fetch('/clic')" oninput="fetch('/texte?t='+encodeURIComponent(this.value))">`);
+  });
+  await new Promise(ok => site.listen(0, '127.0.0.1', ok));
+  const chromiums = (quoi = 'ProcessId') => powershell(`(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\\navigateurs\\*' } | ForEach-Object { $_.${quoi} }) -join ', '`);
+  try {
+    const ouverte = await demarrer(), { page } = ouverte, debut = Date.now(), vus = new Set();
+    await page.getByRole('button', { name: 'Ouvrir un site' }).click();
+    await page.getByRole('textbox', { name: 'Adresse du site' }).first().fill(`http://127.0.0.1:${site.address().port}/`);
+    await page.keyboard.press('Enter');
+    const image = page.locator('.ra-navigateur__image');
+    await attendre(async () => {
+      const etat = await page.locator('.ra-navigateur__etat:visible').first().innerText({ timeout: 500 }).catch(() => '');
+      if (/indisponible|BROWSER_/.test(etat)) throw new Error(etat);
+      if (/télécharge/.test(etat) && !vus.has(etat)) { if (!vus.size) await ecran('14 telechargement'); vus.add(etat); }
+      return recu.pages && await image.evaluate(i => i.naturalWidth > 0, undefined, { timeout: 500 }).catch(() => false);
+    }, 'la page du faux site', 300_000);
+    const pret = Date.now() - debut; await ecran('14 site ouvert');
+    if (!vus.size) throw new Error('Le téléchargement n’a jamais été annoncé.');
+    await image.click(); await attendre(() => recu.clics, 'le clic sur le site');
+    await page.keyboard.type('bonjour', { delay: 60 }); await attendre(() => recu.texte === 'bonjour', `le texte sur le site (reçu : « ${recu.texte} »)`);
+    donner = true; const avant = recu.pages;
+    await page.getByRole('button', { name: 'Me connecter' }).click();
+    await attendre(() => recu.pages > avant, 'le site dans la vraie fenêtre', 60_000); donner = false; await pause(2500); await ecran('14 vraie fenetre');
+    // L'utilisateur ferme la fenêtre : la page de Deuxfois lab reprend sa connexion.
+    await powershell(`$f=Get-Process | Where-Object { $_.Path -like '*\\navigateurs\\*' -and $_.MainWindowHandle -ne 0 }; if (-not $f) { exit 1 }; $f | ForEach-Object { $null=$_.CloseMainWindow() }`);
+    await attendre(() => recu.connecte, 'la connexion reprise par la page', 60_000); await pause(1500); await ecran('14 connecte');
+    const bacs = (await chromiums('CommandLine')).includes('--no-sandbox');
+    const note = await fermerParLaCroix(ouverte);
+    await attendre(async () => !await chromiums(), 'la fin de tous les Chromium', 15_000);
+    if (bacs) throw new Error('Chromium tourne sans son bac à sable.');
+    return `première page en ${Math.round(pret / 1000)} s, ${[...vus].at(-1)}, ${note}, aucun Chromium restant`;
+  } finally { site.close(); site.closeAllConnections(); }
 });
 
 modele.close(); modele.closeAllConnections();

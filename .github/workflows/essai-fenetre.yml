@@ -1,0 +1,24 @@
+name: Essai de la vraie fenêtre
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-save --no-audit --no-fund playwright@1.66.1
+      - run: npx playwright install --no-shell chromium
+      - run: node essai-fenetre.mjs
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fenetre
+          path: captures/
+          retention-days: 7

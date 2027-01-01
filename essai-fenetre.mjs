@@ -2,7 +2,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 
@@ -15,10 +15,12 @@ const site = createServer((req, res) => { demandes.push(req.url); res.writeHead(
 await new Promise(ok => site.listen(0, '127.0.0.1', ok));
 const base = ['--no-first-run', '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--new-window'];
 const facons = {
-  'telle quelle': {}, 'sans preferences': { nu: true }, 'sans trousseau': { args: ['--no-first-run', '--no-default-browser-check', '--new-window'] },
-  'sans carte': { plus: ['--disable-gpu'] }, 'sans bac': { plus: ['--no-sandbox'] }, 'mode essai': { plus: ['--test-type'] }, 'sans tuyau': { stdio: 'ignore' },
+  'avant la permission': {}, 'dossier lisible': { lisible: true }, 'dossier lisible sans bandeau': { plus: ['--test-type'] }, 'sans bandeau autrement': { plus: ['--disable-infobars'] },
 };
-for (const [nom, { nu, args = base, plus = [], stdio = ['ignore', 'ignore', 'pipe'] }] of Object.entries(facons)) {
+// Ce que fait l'installeur de Chrome : les deux groupes du bac à sable lisent le dossier du programme, rien de plus.
+const rendreLisible = () => executer('icacls', [dirname(chromium.executablePath()), '/grant', '*S-1-15-2-1:(OI)(CI)(RX)', '*S-1-15-2-2:(OI)(CI)(RX)', '/T', '/C', '/Q']).then(r => console.log(r.stdout));
+for (const [nom, { lisible, nu, args = base, plus = [], stdio = ['ignore', 'ignore', 'pipe'] }] of Object.entries(facons)) {
+  if (lisible) await rendreLisible();
   const profil = resolve('profils', nom.replaceAll(' ', '-')); mkdirSync(join(profil, 'Default'), { recursive: true });
   if (!nu) writeFileSync(join(profil, 'Default', 'Preferences'), JSON.stringify({ session: { restore_on_startup: 1 } }));
   const debut = Date.now(), chemin = `/${nom.replaceAll(' ', '-')}`;

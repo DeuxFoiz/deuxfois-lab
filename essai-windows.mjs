@@ -92,22 +92,15 @@ const cliquerLaCroix = enfant => powershell(`(Get-Process -Id ${enfant.pid}).Clo
 
 // --- Les gestes
 async function premiereConfiguration(page) {
-  await page.getByRole('button', { name: 'Commencer' }).click();
-  await page.getByRole('heading', { name: 'Comment aimez-vous travailler ?' }).waitFor();
-  await page.getByRole('button', { name: 'Continuer', exact: true }).click();
-  await page.getByRole('radio', { name: /IA locale/ }).click();
-  await page.getByRole('button', { name: 'Continuer', exact: true }).click();
-  await page.getByText('Elle tourne à une autre adresse').click();
+  await page.getByRole('heading', { name: 'Qui va vous répondre ?' }).waitFor();
+  await page.getByRole('button', { name: /J’ai déjà un programme ailleurs/ }).click();
+  await page.getByText('Il tourne à une autre adresse').click();
   await page.getByLabel('Adresse ou port').fill(String(modele.address().port));
   await page.getByRole('button', { name: 'Chercher', exact: true }).click();
   await page.getByText('avec 1 modèle.').waitFor();
   await page.getByLabel(/^Modèle/).click();
   await page.getByText('faux-modele').last().click();
-  await page.getByRole('button', { name: 'Essayer' }).click();
-  await page.getByRole('heading', { name: 'C’est prêt' }).waitFor();
-  await page.getByRole('button', { name: 'Continuer', exact: true }).click();
-  await page.getByRole('button', { name: 'Continuer sans rien ajouter' }).click();
-  await page.getByRole('button', { name: 'Entrer dans Deuxfois lab' }).click();
+  await page.getByRole('button', { name: 'Commencer', exact: true }).click();
   await page.locator('#ra-accueil').waitFor({ state: 'detached' });
 }
 /** Une discussion neuve et une discussion reprise n'ont pas le même champ. */
@@ -172,7 +165,10 @@ async function situation(nom, faire) {
 async function fermerParLaCroix({ enfant }) {
   const debut = Date.now();
   await cliquerLaCroix(enfant);
-  if (!await partie(enfant, FERMER_MS)) throw new Error(`La fenêtre est encore ouverte ${FERMER_MS / 1000} s après la croix.`);
+  if (!await partie(enfant, FERMER_MS)) {
+    const retenu = readdirSync(dossiers.maison, { recursive: true }).map(String).filter(nom => nom.endsWith('.log')).flatMap(nom => readFileSync(join(dossiers.maison, nom), 'utf8').split('\n').filter(ligne => ligne.startsWith('[fermeture]')));
+    throw new Error(`La fenêtre est encore ouverte ${FERMER_MS / 1000} s après la croix. ${retenu.join(' | ')}`);
+  }
   return `fermée en ${Date.now() - debut} ms`;
 }
 

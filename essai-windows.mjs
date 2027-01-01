@@ -146,10 +146,12 @@ const terminauxMalPlaces = page => page.evaluate(() => [...document.querySelecto
 }));
 
 // --- Les situations
+const pannes = join(dossiers.notes, '.research-assistant', 'logs');
+const plantages = () => existsSync(pannes) ? readdirSync(pannes).filter(nom => nom.startsWith('crash-')) : [];
 async function situation(nom, faire) {
   // La première prépare les autres : elle se joue toujours.
   if (seule && !nom.startsWith('1 ') && !nom.startsWith(`${seule} `)) return;
-  const debut = Date.now(); let ouverte; alertes.clear();
+  const debut = Date.now(), connus = new Set(plantages()); let ouverte; alertes.clear();
   try {
     const note = await faire(async () => { ouverte = await ouvrir(); return ouverte; });
     resultats.push({ nom, reussi: true, secondes: Math.round((Date.now() - debut) / 1000), ...(note ? { note } : {}) });
@@ -161,6 +163,9 @@ async function situation(nom, faire) {
     if (ouverte) await tuer(ouverte.enfant);
     await pause(1500);
     if (alertes.size) resultats.at(-1).alertes = [...alertes];
+    // Un moteur tombé puis relancé ne se voit pas toujours à l'écran : c'est un échec quand même.
+    const tombes = plantages().filter(nom => !connus.has(nom));
+    if (tombes.length) Object.assign(resultats.at(-1), { reussi: false, raison: [resultats.at(-1).raison, ...tombes.map(nom => `Le moteur est tombé : ${readFileSync(join(pannes, nom), 'utf8').slice(0, 1500)}`)].filter(Boolean).join('\n') });
     console.log(JSON.stringify(resultats.at(-1), null, 2));
   }
 }
@@ -402,7 +407,6 @@ modele.close(); modele.closeAllConnections();
 // Le journal du moteur dit à quelle étape un arrêt a échoué.
 const maison = join(dossiers.maison, 'companion');
 if (existsSync(maison)) for (const nom of readdirSync(maison, { recursive: true }).map(String).filter(nom => /moteur-onglet.*\.log$/.test(nom))) copyFileSync(join(maison, nom), join(dossiers.captures, nom.replaceAll(/[\\/]/g, '_')));
-const pannes = join(dossiers.notes, '.research-assistant', 'logs');
 if (existsSync(pannes)) for (const nom of readdirSync(pannes).filter(nom => nom.startsWith('crash-'))) copyFileSync(join(pannes, nom), join(dossiers.captures, nom));
 writeFileSync(join(dossiers.captures, 'resultats.json'), JSON.stringify(resultats, null, 2));
 if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, ['| Situation | Résultat | Détail |', '|---|---|---|', ...resultats.map(({ nom, reussi, note, raison = '' }) => `| ${nom} | ${reussi ? 'réussi' : '**échec**'} | ${(note ?? raison.split('\n')[0]).replaceAll('|', '/')} |`)].join('\n'), { flag: 'a' });

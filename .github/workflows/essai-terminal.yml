@@ -1,0 +1,17 @@
+name: Essai du terminal sous Windows
+on:
+  workflow_dispatch:
+  push:
+    paths: [essai-terminal.mjs, .github/workflows/essai-terminal.yml]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install --no-save --no-package-lock @lydell/node-pty@1.2.0-beta.19
+      - run: node essai-terminal.mjs

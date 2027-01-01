@@ -49,7 +49,7 @@ const modele = createServer((req, res) => {
     if (JSON.stringify(messages.filter(({ role }) => role === 'user').slice(-2)).includes('longue réponse')) {
       let i = 0; dire({ role: 'assistant', content: '' });
       const debit = setInterval(() => { for (let n = 0; n < 20; n++) dire({ content: `mot ${i++} ` }); if (i >= 2000) { clearInterval(debit); dire({}, 'stop'); res.end('data: [DONE]\n\n'); } }, 20);
-      req.on('close', () => clearInterval(debit)); return;
+      res.on('close', () => clearInterval(debit)); return;
     }
     dire({ role: 'assistant', content: REPONSE }); dire({}, 'stop'); res.end('data: [DONE]\n\n');
   });
@@ -253,7 +253,10 @@ const textesIllisibles = page => page.evaluate(() => {
     const mot = n.textContent.trim(), hote = n.parentElement;
     if (mot.length < 4 || !hote?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     const plage = document.createRange(); plage.selectNodeContents(n);
-    const r = plage.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+    let r = plage.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+    // Un texte coupé exprès (« … ») ne compte que pour ce qu'il montre.
+    const cadre = hote.getBoundingClientRect();
+    if (getComputedStyle(hote).overflowY !== 'visible' && cadre.height < r.height) r = new DOMRect(r.x, r.y, r.width, Math.max(0, cadre.bottom - r.y));
     if (mot.length > 20 && r.height > r.width * 6) { vus.push({ mot: mot.slice(0, 40), hote, r, corps: r.height / 5 }); continue; }
     const dessus = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     if (!dessus || !(hote.contains(dessus) || dessus.contains(hote))) continue;

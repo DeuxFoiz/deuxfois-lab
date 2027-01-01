@@ -46,7 +46,7 @@ const modele = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const dire = (delta, fin = null) => res.write(`data: ${JSON.stringify({ ...commun, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: fin }], ...(fin ? { usage } : {}) })}\n\n`);
     const messages = JSON.parse(texte).messages ?? [], derniere = JSON.stringify(messages.findLast(({ role }) => role === 'user') ?? '');
-    if (derniere.includes('longue réponse')) {
+    if (JSON.stringify(messages.filter(({ role }) => role === 'user').slice(-2)).includes('longue réponse')) {
       let i = 0; dire({ role: 'assistant', content: '' });
       const debit = setInterval(() => { for (let n = 0; n < 20; n++) dire({ content: `mot ${i++} ` }); if (i >= 2000) { clearInterval(debit); dire({}, 'stop'); res.end('data: [DONE]\n\n'); } }, 20);
       req.on('close', () => clearInterval(debit)); return;
@@ -254,6 +254,7 @@ const textesIllisibles = page => page.evaluate(() => {
     if (mot.length < 4 || !hote?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     const plage = document.createRange(); plage.selectNodeContents(n);
     const r = plage.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+    if (mot.length > 20 && r.height > r.width * 6) { vus.push({ mot: mot.slice(0, 40), hote, r, corps: r.height / 5 }); continue; }
     const dessus = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     if (!dessus || !(hote.contains(dessus) || dessus.contains(hote))) continue;
     vus.push({ mot: mot.slice(0, 40), hote, r, corps: parseFloat(getComputedStyle(hote).fontSize) });
@@ -304,7 +305,10 @@ await situation('7 notes : écrire, renommer, rouvrir, corbeille', async demarre
   for (const nom of ['CON', 'a:b', 'point.']) {
     await ecrireUneNote(page, `Nom difficile ${nom}`); await page.keyboard.press('Control+s'); await pause(800);
     const boite = page.locator('dialog[open] input:visible').first();
-    if (await boite.count()) { await boite.fill(nom); await page.keyboard.press('Enter'); await pause(1200); }
+    if (!await boite.count()) throw new Error(`La fenêtre d'enregistrement ne s'ouvre pas pour ${nom}.`);
+    await boite.fill(nom); await page.keyboard.press('Enter');
+    // Enregistrée ou refusée, mais dite : jamais une fenêtre muette.
+    await attendre(async () => !await boite.count() || await page.locator('dialog[open] [role=alert]:visible').count(), `une réponse pour le nom « ${nom} »`, 15_000);
     await ecran(`7 nom ${nom}`);
     await page.keyboard.press('Escape'); await pause(300);
   }

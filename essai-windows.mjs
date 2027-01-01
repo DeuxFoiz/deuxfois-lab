@@ -401,13 +401,13 @@ await situation('13 fichiers tenus pendant toute la séance', async demarrer => 
 
 await situation('14 navigateur : télécharger, cliquer, écrire, se connecter', async demarrer => {
   // Un faux site, sur la machine : il note ce qui lui arrive.
-  const recu = { pages: 0, clics: 0, texte: '', connecte: false }; let donner = false;
+  const recu = { pages: 0, clics: 0, texte: '', connecte: false, visites: [] }; let donner = false;
   const site = createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url, 'http://site');
     if (pathname === '/clic') recu.clics++;
     if (pathname === '/texte') recu.texte = searchParams.get('t');
     if (pathname !== '/') { res.writeHead(204).end(); return; }
-    recu.pages++; if (/compte=ami/.test(req.headers.cookie ?? '')) recu.connecte = true;
+    recu.pages++; recu.visites.push(`${new Date().toISOString().slice(17, 23)} ${/HeadlessChrome/.test(req.headers['user-agent'] ?? '') ? 'sans fenêtre' : 'fenêtre'}, cookie « ${req.headers.cookie ?? ''} »`); if (/compte=ami/.test(req.headers.cookie ?? '')) recu.connecte = true;
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...(donner ? { 'Set-Cookie': 'compte=ami; Path=/' } : {}) })
       .end(`<title>Faux site</title><body style="margin:0;font:40px sans-serif"><input style="position:fixed;inset:0;width:100%;height:100%;font:inherit;text-align:center" placeholder="Faux site" onclick="fetch('/clic')" oninput="fetch('/texte?t='+encodeURIComponent(this.value))">`);
   });
@@ -434,8 +434,13 @@ await situation('14 navigateur : télécharger, cliquer, écrire, se connecter',
     await page.getByRole('button', { name: 'Me connecter' }).click();
     await attendre(() => recu.pages > avant, 'le site dans la vraie fenêtre', 60_000); donner = false; await pause(2500); await ecran('14 vraie fenetre');
     // L'utilisateur ferme la fenêtre : la page de Deuxfois lab reprend sa connexion.
-    await powershell(`$f=Get-Process | Where-Object { $_.Path -like '*\\navigateurs\\*' -and $_.MainWindowHandle -ne 0 }; if (-not $f) { exit 1 }; $f | ForEach-Object { $null=$_.CloseMainWindow() }`);
-    await attendre(() => recu.connecte, 'la connexion reprise par la page', 60_000); await pause(1500); await ecran('14 connecte');
+    await powershell(`$f=Get-Process | Where-Object { $_.Path -like '*\\navigateurs\\*' -and $_.MainWindowHandle -ne 0 }; if (-not $f) { exit 1 }; $f | ForEach-Object { $null=$_.CloseMainWindow(); "$($_.Id) $($_.MainWindowTitle)" }`).then(fermees => console.log('Fenêtres fermées :', fermees));
+    // Ce que la page dit pendant la reprise : un avis s'efface avant la capture de l'échec.
+    const dits = new Set();
+    await attendre(async () => {
+      for (const ou of ['.ra-navigateur__avis', '.ra-navigateur__etat']) for (const dit of await page.locator(ou).allInnerTexts().catch(() => [])) if (dit.trim()) dits.add(dit.trim());
+      return recu.connecte;
+    }, 'la connexion reprise par la page', 60_000).catch(erreur => { throw new Error(`${erreur.message}. La page a dit : ${[...dits].join(' | ') || 'rien'}. Visites : ${recu.visites.join(' ; ')}`); }); await pause(1500); await ecran('14 connecte');
     const bacs = (await chromiums('CommandLine')).includes('--no-sandbox');
     const note = await fermerParLaCroix(ouverte);
     await attendre(async () => !await chromiums(), 'la fin de tous les Chromium', 15_000);

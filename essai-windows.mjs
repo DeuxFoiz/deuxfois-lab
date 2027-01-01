@@ -101,7 +101,7 @@ async function premiereConfiguration(page) {
   await page.locator('#ra-accueil').waitFor({ state: 'detached' });
 }
 /** Une discussion neuve et une discussion reprise n'ont pas le même champ. */
-const saisie = page => page.locator('#draft-message:visible').or(page.getByPlaceholder(/^Écrire à l.orchestrateur/).locator('visible=true')).first();
+const saisie = page => page.locator('#draft-message:visible').or(page.getByPlaceholder(/^Écrire à /).locator('visible=true')).first();
 async function envoyer(page, message) {
   await saisie(page).fill(message);
   await page.getByRole('button', { name: /^Envoyer/ }).click();

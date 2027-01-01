@@ -58,7 +58,7 @@ Object.assign(env, { Path: cheminSansNode, RA_COMPANION_HOME: join(dossiers.mais
 
 async function ouvrir() {
   const portCdp = await portLibre();
-  const enfant = spawn(app, [`--remote-debugging-port=${portCdp}`, `--user-data-dir=${dossiers.profil}`], { env, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
+  const enfant = spawn(app, [`--remote-debugging-port=${portCdp}`, `--user-data-dir=${dossiers.profil}`, '--lang=fr'], { env, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
   let sortie = ''; for (const flux of [enfant.stdout, enfant.stderr]) flux.on('data', m => { sortie += m; });
   let navigateur;
   try {
@@ -70,6 +70,8 @@ async function ouvrir() {
     const page = await attendre(() => navigateur.contexts()[0].pages().find(une => une.url() === `http://127.0.0.1:${portRA}/`), 'la fenêtre');
     page.setDefaultTimeout(20_000);
     await page.locator('.atelier-dock .dv-tab:visible, #ra-accueil').first().waitFor();
+    // À la réouverture, « Quoi de neuf » se pose sur l'atelier : on le ferme comme le ferait une personne.
+    if (!await page.locator('#ra-accueil').count()) await page.getByRole('button', { name: /^C.est parti$/ }).click({ timeout: 4_000 }).catch(() => undefined);
     return { enfant, page, navigateur, sortie: () => sortie };
   } catch (error) { await navigateur?.close().catch(() => undefined); await tuer(enfant); throw new Error(`${error.message}\n${sortie}`); }
 }

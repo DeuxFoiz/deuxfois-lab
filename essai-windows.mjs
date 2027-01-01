@@ -2,7 +2,9 @@
  * Essai de Deuxfois lab sur un vrai Windows : installer, discuter, ouvrir un terminal, fermer, comme quelqu'un qui le télécharge.
  * Un faux modèle répond sur la machine ; aucune clé, aucune donnée personnelle. Chaque situation est jugée à part : une panne n'arrête pas les autres.
  *
- *   node essai-windows.mjs --app <programme installé> --dans <dossier vide>
+ *   node essai-windows.mjs --app <programme installé> --dans <dossier vide> [--situation <1 à 5>]
+ *
+ * `--situation` : celle-là seulement, après la première configuration ; cinq machines les jouent alors en même temps.
  */
 import { execFile, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -19,11 +21,13 @@ const dossiers = Object.fromEntries(['profil', 'maison', 'notes', 'captures'].ma
 for (const dossier of Object.values(dossiers)) mkdirSync(dossier, { recursive: true });
 const OUVRIR_MS = 60_000, FERMER_MS = 30_000, FICHIER_TENU_MS = 1_200;
 const resultats = [];
+const seule = process.argv.includes('--situation') ? process.argv[process.argv.indexOf('--situation') + 1] : undefined;
 
 const executer = promisify(execFile);
 const powershell = async commande => (await executer('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', commande], { windowsHide: true, timeout: 60_000 })).stdout.trim();
 /** Tout l'écran : les boîtes de dialogue du système n'apparaissent pas dans une capture de la page. */
-const ecran = nom => powershell(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $e=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $e.Width,$e.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($e.Location,[System.Drawing.Point]::Empty,$e.Size); $i.Save('${join(dossiers.captures, `${nom}.png`)}')`).catch(error => console.error('Capture impossible :', error.message));
+const nomDeFichier = nom => nom.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-');
+const ecran = nom => powershell(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $e=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $e.Width,$e.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($e.Location,[System.Drawing.Point]::Empty,$e.Size); $i.Save('${join(dossiers.captures, `${nomDeFichier(nom)}.png`)}')`).catch(error => console.error('Capture impossible :', error.message));
 const attendre = async (vrai, quoi, ms = 20_000) => { for (const limite = Date.now() + ms; Date.now() < limite; await pause(100)) { const vu = await vrai(); if (vu) return vu; } throw new Error(`Jamais arrivé : ${quoi}`); };
 const portLibre = () => new Promise(ok => { const s = ecoute().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
@@ -78,9 +82,9 @@ const cliquerLaCroix = enfant => powershell(`(Get-Process -Id ${enfant.pid}).Clo
 async function premiereConfiguration(page) {
   await page.getByRole('button', { name: 'Commencer' }).click();
   await page.getByRole('heading', { name: 'Comment aimez-vous travailler ?' }).waitFor();
-  await page.getByRole('button', { name: 'Continuer' }).click();
+  await page.getByRole('button', { name: 'Continuer', exact: true }).click();
   await page.getByRole('radio', { name: /IA locale/ }).click();
-  await page.getByRole('button', { name: 'Continuer' }).click();
+  await page.getByRole('button', { name: 'Continuer', exact: true }).click();
   await page.getByText('Elle tourne à une autre adresse').click();
   await page.getByLabel('Adresse ou port').fill(String(modele.address().port));
   await page.getByRole('button', { name: 'Chercher', exact: true }).click();
@@ -89,7 +93,7 @@ async function premiereConfiguration(page) {
   await page.getByText('faux-modele').last().click();
   await page.getByRole('button', { name: 'Essayer' }).click();
   await page.getByRole('heading', { name: 'C’est prêt' }).waitFor();
-  await page.getByRole('button', { name: 'Continuer' }).click();
+  await page.getByRole('button', { name: 'Continuer', exact: true }).click();
   await page.getByRole('button', { name: 'Continuer sans rien ajouter' }).click();
   await page.getByRole('button', { name: 'Entrer dans Deuxfois lab' }).click();
   await page.locator('#ra-accueil').waitFor({ state: 'detached' });
@@ -128,6 +132,8 @@ const terminauxMalPlaces = page => page.evaluate(() => [...document.querySelecto
 
 // --- Les situations
 async function situation(nom, faire) {
+  // La première prépare les autres : elle se joue toujours.
+  if (seule && !nom.startsWith('1 ') && !nom.startsWith(`${seule} `)) return;
   const debut = Date.now(); let ouverte;
   try {
     const note = await faire(async () => { ouverte = await ouvrir(); return ouverte; });
@@ -212,4 +218,6 @@ const maison = join(dossiers.maison, 'companion');
 if (existsSync(maison)) for (const nom of readdirSync(maison, { recursive: true }).map(String).filter(nom => /moteur-onglet.*\.log$/.test(nom))) copyFileSync(join(maison, nom), join(dossiers.captures, nom.replaceAll(/[\\/]/g, '_')));
 writeFileSync(join(dossiers.captures, 'resultats.json'), JSON.stringify(resultats, null, 2));
 if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, ['| Situation | Résultat | Détail |', '|---|---|---|', ...resultats.map(({ nom, reussi, note, raison = '' }) => `| ${nom} | ${reussi ? 'réussi' : '**échec**'} | ${(note ?? raison.split('\n')[0]).replaceAll('|', '/')} |`)].join('\n'), { flag: 'a' });
-process.exit(resultats.every(({ reussi }) => reussi) ? 0 : 1);
+// Une machine qui joue une seule situation répond d'elle ; la première a la sienne.
+const juges = seule ? resultats.filter(({ nom }) => nom.startsWith(`${seule} `)) : resultats;
+process.exit(juges.length && juges.every(({ reussi }) => reussi) ? 0 : 1);

@@ -13,8 +13,13 @@ permissions:
 
 jobs:
   essai:
+    name: Situation ${{ matrix.situation }}
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        situation: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,12 +46,12 @@ jobs:
           "APP=$($app.FullName)" >> $env:GITHUB_ENV
       - name: Essayer
         shell: pwsh
-        run: node essai-windows.mjs --app "$env:APP" --dans "$env:RUNNER_TEMP/essai"
+        run: node essai-windows.mjs --app "$env:APP" --dans "$env:RUNNER_TEMP/essai" --situation ${{ matrix.situation }}
       - name: Garder les captures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: essai-${{ inputs.version }}
+          name: essai-${{ inputs.version }}-${{ matrix.situation }}
           path: ${{ runner.temp }}/essai/captures/
           retention-days: 7
           if-no-files-found: warn

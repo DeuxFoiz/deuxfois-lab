@@ -92,7 +92,12 @@ const cliquerLaCroix = enfant => powershell(`(Get-Process -Id ${enfant.pid}).Clo
 
 // --- Les gestes
 async function premiereConfiguration(page) {
-  await page.getByRole('heading', { name: 'Qui va vous répondre ?' }).waitFor();
+  // Quatre écrans : l'espace, l'appel, qui répond, tout ce qui est là.
+  let vus = 0;
+  const suivant = async (titre, nom) => { await page.getByRole('heading', { name: titre }).waitFor(); await ecran(`1 accueil ${++vus}`); if (nom) await page.getByRole('button', { name: nom, exact: true }).click(); };
+  await suivant('Un mini OS, pour vous et vos agents', 'Continuer');
+  await suivant('Dites-le, l’écran le fait.', 'Plus tard');
+  await suivant('Ce qui est long, les agents s’en chargent.');
   await page.getByRole('button', { name: /J’ai déjà un programme ailleurs/ }).click();
   await page.getByText('Il tourne à une autre adresse').click();
   await page.getByLabel('Adresse ou port').fill(String(modele.address().port));
@@ -101,6 +106,7 @@ async function premiereConfiguration(page) {
   await page.getByLabel(/^Modèle/).click();
   await page.getByText('faux-modele').last().click();
   await page.getByRole('button', { name: 'Commencer', exact: true }).click();
+  await suivant('Et tout est déjà là.', 'Entrer');
   await page.locator('#ra-accueil').waitFor({ state: 'detached' });
 }
 /** Une discussion neuve et une discussion reprise n'ont pas le même champ. */

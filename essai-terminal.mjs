@@ -3,23 +3,21 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-const FACONS = ['taskkill', 'taskkill-puis-kill', 'kill-seul', 'taskkill-puis-exit'];
+const FACONS = ['taskkill', 'taskkill-kill-a-la-fin', 'exit-tape', 'exit-tape-kill-a-la-fin'];
 const pause = ms => new Promise(ok => setTimeout(ok, ms));
 const facon = process.argv[2];
 
 if (facon) {
   const pty = createRequire(import.meta.url)('@lydell/node-pty').spawn(process.env.ComSpec, [], { name: 'xterm-256color', cols: 80, rows: 24, cwd: process.cwd(), env: process.env });
   pty.onData(() => undefined);
+  if (facon.endsWith('kill-a-la-fin')) pty.onExit(() => pty.kill());
   const fini = new Promise(ok => pty.onExit(ok));
   await pause(2000);
-  pty.write('ping -n 60 127.0.0.1\r');
+  pty.write(facon.startsWith('exit') ? 'exit\r' : 'ping -n 60 127.0.0.1\r');
   await pause(1500);
-  if (facon !== 'kill-seul') execFileSync('taskkill', ['/PID', String(pty.pid), '/T', '/F']);
-  if (facon === 'kill-seul') pty.kill();
-  if (facon === 'taskkill-puis-kill') pty.kill();
+  if (facon.startsWith('taskkill')) execFileSync('taskkill', ['/PID', String(pty.pid), '/T', '/F']);
   const vu = await Promise.race([fini.then(() => 'oui'), pause(3000).then(() => 'non')]);
   console.log(`FERME ${Date.now()} fin annoncée : ${vu}`);
-  if (facon === 'taskkill-puis-exit') process.exit(0);
 } else {
   const essais = await Promise.all(FACONS.map(nom => new Promise(ok => {
     const enfant = spawn(process.execPath, [fileURLToPath(import.meta.url), nom]);

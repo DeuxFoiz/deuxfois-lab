@@ -1,0 +1,52 @@
+name: Essai sous Windows
+
+# À la main : installe une version déjà publiée sur un Windows neuf, et rejoue les gestes courants.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version publiée à essayer, par exemple v0.12.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  essai:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prendre la version et l'outil qui pilote la fenêtre
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release download $env:VERSION --repo $env:GITHUB_REPOSITORY --pattern '*-installeur-x64.exe' --dir telecharge
+          if ($LASTEXITCODE) { exit 1 }
+          npm install --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.60.0
+      - name: Installer
+        shell: pwsh
+        run: |
+          $installeur = Get-ChildItem telecharge/*.exe | Select-Object -First 1
+          Start-Process $installeur.FullName -ArgumentList '/S', '/currentuser' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter '*.exe' | Where-Object { $_.Name -like 'Deuxfois*' -and $_.Name -notlike 'Uninstall*' } | Select-Object -First 1
+          if (-not $app) { Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Depth 2 | Select-Object FullName; throw 'Application introuvable après installation.' }
+          "APP=$($app.FullName)" >> $env:GITHUB_ENV
+      - name: Essayer
+        shell: pwsh
+        run: node essai-windows.mjs --app "$env:APP" --dans "$env:RUNNER_TEMP/essai"
+      - name: Garder les captures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: essai-${{ inputs.version }}
+          path: ${{ runner.temp }}/essai/captures/
+          retention-days: 7
+          if-no-files-found: warn

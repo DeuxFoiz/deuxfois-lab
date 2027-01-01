@@ -9,6 +9,8 @@ import { chromium } from 'playwright';
 const executer = promisify(execFile), pause = ms => new Promise(ok => setTimeout(ok, ms));
 const site = createServer((req, res) => { if (req.url === '/') demandes++; res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['sans-date=ami; Path=/', 'avec-date=ami; Path=/; Max-Age=86400'] }).end('<title>Faux site</title><h1>Faux site</h1>'); });
 let demandes = 0;
+mkdirSync('captures', { recursive: true });
+const ecran = nom => process.platform !== 'win32' ? undefined : executer('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $e=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $e.Width,$e.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($e.Location,[System.Drawing.Point]::Empty,$e.Size); $i.Save('${resolve('captures', nom)}.png')`]);
 await new Promise(ok => site.listen(0, '127.0.0.1', ok));
 const adresse = `http://127.0.0.1:${site.address().port}/`;
 if (process.platform === 'win32') await executer('icacls', [dirname(chromium.executablePath()), '/grant', '*S-1-15-2-1:(OI)(CI)(RX)', '*S-1-15-2-2:(OI)(CI)(RX)', '/T', '/C', '/Q']);
@@ -25,7 +27,7 @@ for (const [nom, { preference, option }] of Object.entries({ 'le réglage': { pr
   const p = spawn(chromium.executablePath(), [`--user-data-dir=${profil}`, '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-infobars', ...plus, '--new-window', adresse], { stdio: 'ignore' });
   const fini = new Promise(ok => p.once('close', ok));
   for (let i = 0; demandes === avant && i < 300; i++) await pause(100);
-  await pause(2500);
+  await pause(2500); await ecran(option ? (preference ? 'les-deux' : 'option') : 'reglage');
   if (process.platform === 'win32') await executer('powershell.exe', ['-NoProfile', '-Command', `$null=(Get-Process -Id ${p.pid}).CloseMainWindow()`]); else p.kill('SIGTERM');
   await Promise.race([fini, pause(20_000)]);
   console.log(`\n== ${nom} : fenêtre fermée (${p.exitCode})`); lirePreference(profil);

@@ -2,7 +2,7 @@
  * Essai de Deuxfois lab sur un vrai Windows : installer, discuter, ouvrir un terminal, fermer, comme quelqu'un qui le télécharge.
  * Un faux modèle répond sur la machine ; aucune clé, aucune donnée personnelle. Chaque situation est jugée à part : une panne n'arrête pas les autres.
  *
- *   node essai-windows.mjs --app <programme installé> --dans <dossier vide> [--situation <1 à 14>]
+ *   node essai-windows.mjs --app <programme installé> --dans <dossier vide> [--situation <1 à 15>]
  *
  * `--situation` : celle-là seulement, après la première configuration ; les machines les jouent alors en même temps.
  */
@@ -419,6 +419,7 @@ await situation('14 navigateur : télécharger, cliquer, écrire, se connecter',
   const chromiums = (quoi = 'ProcessId') => powershell(`(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\\navigateurs\\*' } | ForEach-Object { $_.${quoi} }) -join ', '`);
   try {
     const ouverte = await demarrer(), { page } = ouverte, debut = Date.now(), vus = new Set();
+    await page.getByRole('button', { name: 'Discussions', exact: true }).first().click();
     await page.getByRole('button', { name: 'Ouvrir un site' }).click();
     await page.getByRole('textbox', { name: 'Adresse du site' }).first().fill(`http://127.0.0.1:${site.address().port}/`);
     await page.keyboard.press('Enter');
@@ -445,6 +446,19 @@ await situation('14 navigateur : télécharger, cliquer, écrire, se connecter',
     if (bacs) throw new Error('Chromium tourne sans son bac à sable.');
     return `première page en ${Math.round(pret / 1000)} s, ${[...vus].at(-1)}, ${note}, aucun Chromium restant`;
   } finally { site.close(); site.closeAllConnections(); }
+});
+
+await situation('15 fermer pendant la mise à jour des modèles', async demarrer => {
+  // Une minute après l'ouverture, le catalogue s'écrit : près de deux mille petits fichiers. Fermer à ce moment-là reste rapide.
+  const ouverte = await demarrer(); let generations;
+  const ecrites = () => {
+    generations ??= readdirSync(base, { recursive: true }).map(String).find(c => /[\\/]snapshots$/.test(c));
+    return generations ? readdirSync(join(base, generations), { recursive: true }).length : 0;
+  };
+  const combien = await attendre(() => { const n = ecrites(); return n > 200 && n; }, 'le début de l’écriture du catalogue', 240_000);
+  const note = await fermerParLaCroix(ouverte), ms = Number(note.match(/\d+/)[0]);
+  if (ms > 5_000) throw new Error(`Fermeture trop lente : ${ms} ms, ${combien} fichiers déjà écrits.`);
+  return `${note}, ${combien} fichiers déjà écrits`;
 });
 
 modele.close(); modele.closeAllConnections();

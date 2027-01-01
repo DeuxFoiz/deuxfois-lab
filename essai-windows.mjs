@@ -100,8 +100,10 @@ async function premiereConfiguration(page) {
   await page.getByRole('button', { name: 'Entrer dans Deuxfois lab' }).click();
   await page.locator('#ra-accueil').waitFor({ state: 'detached' });
 }
+/** Une discussion neuve et une discussion reprise n'ont pas le même champ. */
+const saisie = page => page.locator('#draft-message:visible').or(page.getByPlaceholder(/^Écrire à l.orchestrateur/).locator('visible=true')).first();
 async function envoyer(page, message) {
-  await page.locator('#draft-message:visible').fill(message);
+  await saisie(page).fill(message);
   await page.getByRole('button', { name: /^Envoyer/ }).click();
   await page.getByText(message).first().waitFor();
 }
@@ -111,7 +113,8 @@ function discussions(dossier = join(dossiers.notes, '.research-assistant', 'disc
 }
 const ecrite = message => attendre(() => discussions().some(la => { try { return readFileSync(la, 'utf8').includes(message); } catch { return false; } }), `« ${message} » dans le fichier de la discussion`, 15_000);
 async function commande(page, nom) {
-  await page.keyboard.press('Control+p');
+  // Par le bouton : dans un terminal, Ctrl+P va au programme.
+  await page.getByRole('button', { name: /Chercher ou ouvrir/ }).click();
   await page.locator('.atelier-palette input').fill(`>${nom}`);
   await page.keyboard.press('Enter');
   await page.locator('.atelier-palette').waitFor({ state: 'detached' });
@@ -173,7 +176,7 @@ await situation('2 discussion écrite pendant qu’un autre programme tient son 
   // Ouvert en lecture sans laisser le remplacer, comme le fait un antivirus ou une synchronisation.
   const tenir = spawn('powershell.exe', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${fichier}','Open','Read','ReadWrite'); Write-Output tenu; $null=[Console]::In.ReadLine(); Start-Sleep -Milliseconds ${FICHIER_TENU_MS}; $f.Close()`], { stdio: ['pipe', 'pipe', 'ignore'] });
   await new Promise((ok, non) => { tenir.stdout.once('data', ok); tenir.once('exit', () => non(new Error('Le fichier n’a pas pu être tenu.'))); });
-  await page.locator('#draft-message:visible').waitFor();
+  await saisie(page).waitFor();
   tenir.stdin.write('\n');
   await envoyer(page, 'Écrit malgré le verrou');
   await ecrite('Écrit malgré le verrou');
@@ -182,17 +185,25 @@ await situation('2 discussion écrite pendant qu’un autre programme tient son 
   if (erreur) throw new Error('L’écran montre une erreur d’écriture.');
 });
 await situation('3 terminal : jamais par-dessus un autre onglet', async demarrer => {
-  const { page } = await demarrer();
+  const { page, enfant } = await demarrer();
   const controler = async quand => { await pause(600); const vus = await terminauxMalPlaces(page); if (vus.length) throw new Error(`Terminal par-dessus un autre onglet, ${quand} : ${JSON.stringify(vus)}`); };
   await ouvrirUnTerminal(page);
   await ecran('3 terminal ouvert');
   await controler('à l’ouverture');
   await commande(page, 'Configuration'); await controler('Configuration ouverte');
-  await page.keyboard.press('Control+j'); await controler('terminaux masqués');
-  await page.keyboard.press('Control+j'); await controler('terminaux remontrés');
+  await commande(page, 'Masquer les terminaux'); await controler('terminaux masqués');
+  await commande(page, 'Montrer les terminaux'); await controler('terminaux remontrés');
   await ouvrirUnTerminal(page); await controler('deuxième terminal');
   for (const [largeur, hauteur] of [[900, 600], [1400, 900]]) { await powershell(`Add-Type -Name F -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h,int x,int y,int l,int a,bool r);'; $null=[W.F]::MoveWindow((Get-Process | Where-Object { $_.MainWindowTitle -and $_.Path -eq '${app}' } | Select-Object -First 1).MainWindowHandle,0,0,${largeur},${hauteur},$true)`); await controler(`fenêtre en ${largeur} × ${hauteur}`); }
   await ecran('3 terminal fin');
+  // Le cas d'un vrai testeur : le moteur disparaît pendant qu'une page et un terminal sont ouverts, puis on ferme le terminal.
+  await commande(page, 'Configuration');
+  await powershell(`Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${enfant.pid} -and $_.CommandLine -like '*moteur.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
+  await pause(4000); await ecran('3 moteur mort');
+  await controler('moteur arrêté');
+  for (const fermer of await page.getByRole('button', { name: /^Fermer Terminal/ }).all()) await fermer.click({ timeout: 3000, force: true }).catch(() => undefined);
+  await ecran('3 terminal ferme sans moteur');
+  await controler('terminal fermé sans moteur');
 });
 await situation('4 fermeture avec un terminal ouvert', async demarrer => {
   const ouverte = await demarrer();

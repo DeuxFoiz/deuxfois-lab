@@ -112,9 +112,9 @@ async function premiereConfiguration(page) {
 }
 /** Une discussion neuve et une discussion reprise n'ont pas le même champ. */
 const saisie = page => page.locator('#draft-message:visible').or(page.getByPlaceholder(/^Écrire à /).locator('visible=true')).first();
-async function envoyer(page, message) {
+async function envoyer(page, message, clickCount = 1) {
   await saisie(page).fill(message);
-  await page.getByRole('button', { name: /^Envoyer/ }).click();
+  await page.getByRole('button', { name: /^Envoyer/ }).click({ clickCount });
   await page.getByText(message).first().waitFor();
 }
 function discussions(dossier = join(dossiers.notes, '.research-assistant', 'discussions')) {
@@ -237,6 +237,13 @@ await situation('5 fermeture avec un moteur bloqué', async demarrer => {
 });
 
 // --- Un peu de tout, et la charge
+/** La réponse est écrite et le tour est fini : le geste suivant ne coupe rien. */
+const envoyerEtFinir = async (page, message, clics) => {
+  const reponses = () => discussions().reduce((n, la) => { try { return n + readFileSync(la, 'utf8').split(REPONSE).length - 1; } catch { return n; } }, 0), avant = reponses();
+  await envoyer(page, message, clics);
+  await attendre(() => reponses() > avant, `réponse à « ${message} »`, 30_000);
+  await attendre(async () => !await page.getByRole('button', { name: /^Arrêter l.exécution/ }).count(), `fin du tour « ${message} »`, 30_000);
+};
 const NOTE = '.atelier-note .cm-content:visible';
 const gabarit = async (largeur, hauteur) => { await powershell(`Add-Type -Name F -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h,int x,int y,int l,int a,bool r);'; $null=[W.F]::MoveWindow((Get-Process | Where-Object { $_.MainWindowTitle -and $_.Path -eq '${app}' } | Select-Object -First 1).MainWindowHandle,0,0,${largeur},${hauteur},$true)`); await pause(500); };
 /** Les textes dessinés l'un sur l'autre, et ceux qu'une colonne trop étroite met une lettre par ligne. */
@@ -262,21 +269,25 @@ const textesIllisibles = page => page.evaluate(() => {
 const ecrireUneNote = async (page, texte) => {
   await commande(page, 'Créer une note');
   const champ = page.locator('.atelier-note .cm-content[aria-label*="Sans titre"]:visible').last();
-  await champ.click(); await page.keyboard.insertText(texte); return champ;
+  await champ.focus(); await page.keyboard.insertText(texte); return champ;
 };
 const notesSurLeDisque = () => readdirSync(dossiers.notes, { recursive: true }).map(String).filter(nom => nom.endsWith('.md') && !/(^|[\\/])\./.test(nom));
 
 await situation('6 tous les écrans, large et étroit', async demarrer => {
-  const { page } = await demarrer(), mal = [];
+  const { page } = await demarrer(), mal = []; let deSuite = 0;
   const ecrans = ['Ouvrir l’Accueil', 'Ouvrir les projets', 'Ouvrir le Kanban de tous les projets', 'Ouvrir la Bibliothèque', 'Ouvrir le Flux', 'Ouvrir le graphe des connaissances', 'Toutes les discussions', 'Ouvrir la page Artefacts', 'Ouvrir la page Assets', 'Ouvrir la page Connaissance', 'Ouvrir la page Attention', 'Ouvrir la page Automatisations', 'Ouvrir la page Nuits', 'Ouvrir la page Système', 'Ouvrir la page Modèles', 'Ouvrir la page Coffre', 'Ouvrir la page Agents', 'Ouvrir la page Workflows', 'Ouvrir la page Journaux', 'Créer une note', 'Chercher partout', 'Raccourcis clavier', 'Configuration'];
   for (const [largeur, hauteur] of [[1024, 720], [800, 600]]) {
     await gabarit(largeur, hauteur);
     for (const nom of ecrans) {
+      if (deSuite >= 3) break;
+      const debut = Date.now();
       try {
         await commande(page, nom); await pause(900);
         const textes = await textesIllisibles(page); if (textes.length) mal.push(`${nom}, ${largeur} : ${textes.join(' ; ')}`);
-      } catch (error) { mal.push(`${nom}, ${largeur} : ${error.message.split('\n')[0]}`); await page.keyboard.press('Escape'); }
-      await page.screenshot({ path: join(dossiers.captures, `6-${largeur}-${nomDeFichier(nom)}.jpg`), type: 'jpeg', quality: 60 }).catch(() => undefined);
+        deSuite = 0;
+      } catch (error) { mal.push(`${nom}, ${largeur} : ${error.message.split('\n').slice(0, 6).join(' ')}`); deSuite++; await page.keyboard.press('Escape'); }
+      await page.screenshot({ path: join(dossiers.captures, `6-${largeur}-${nomDeFichier(nom)}.jpg`), type: 'jpeg', quality: 60, timeout: 5000 }).catch(() => undefined);
+      console.log(`${largeur} ${nom} : ${Date.now() - debut} ms`);
     }
   }
   if (mal.length) throw new Error(mal.join('\n'));
@@ -306,9 +317,9 @@ await situation('7 notes : écrire, renommer, rouvrir, corbeille', async demarre
 await situation('8 charge : discussions', async demarrer => {
   const ouverte = await demarrer(), { page } = ouverte;
   for (let i = 1; i <= 25; i++) {
-    await envoyer(page, `Message de charge ${i}.`);
-    await attendre(async () => await page.getByText(REPONSE, { exact: true }).count() >= 1, `réponse ${i}`);
-    await attendre(async () => !await page.getByRole('button', { name: /^Arrêter l.exécution/ }).count(), `fin du tour ${i}`, 30_000);
+    // Un message sur cinq part d'un double-clic : il part une fois, et rien ne l'arrête.
+    await envoyerEtFinir(page, `Message de charge ${i}.`, i % 5 === 0 ? 2 : 1);
+    if (await page.getByText('Tâche arrêtée').count()) throw new Error(`Le message ${i} s'est arrêté tout seul.`);
   }
   for (const i of [1, 13, 25]) await ecrite(`Message de charge ${i}.`);
   await envoyer(page, 'Donne une longue réponse.');
@@ -348,8 +359,7 @@ await situation('11 moteur tué, puis redémarré', async demarrer => {
   await ecran('11 moteur arrete'); await bouton.click();
   await attendre(async () => { for (const une of navigateur.contexts()[0].pages()) if (await une.locator('.atelier-dock .dv-tab:visible').count().catch(() => 0)) return true; }, 'l’atelier de retour', 40_000);
   await pause(1500); await ecran('11 de retour');
-  await envoyer(navigateur.contexts()[0].pages().find(une => une.url().startsWith('http')) ?? page, 'Après le redémarrage');
-  await ecrite('Après le redémarrage');
+  await envoyerEtFinir(navigateur.contexts()[0].pages().find(une => une.url().startsWith('http')) ?? page, 'Après le redémarrage');
   return fermerParLaCroix(ouverte);
 });
 await situation('12 grand dossier aux noms accentués', async demarrer => {
@@ -385,6 +395,8 @@ modele.close(); modele.closeAllConnections();
 // Le journal du moteur dit à quelle étape un arrêt a échoué.
 const maison = join(dossiers.maison, 'companion');
 if (existsSync(maison)) for (const nom of readdirSync(maison, { recursive: true }).map(String).filter(nom => /moteur-onglet.*\.log$/.test(nom))) copyFileSync(join(maison, nom), join(dossiers.captures, nom.replaceAll(/[\\/]/g, '_')));
+const pannes = join(dossiers.notes, '.research-assistant', 'logs');
+if (existsSync(pannes)) for (const nom of readdirSync(pannes).filter(nom => nom.startsWith('crash-'))) copyFileSync(join(pannes, nom), join(dossiers.captures, nom));
 writeFileSync(join(dossiers.captures, 'resultats.json'), JSON.stringify(resultats, null, 2));
 if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, ['| Situation | Résultat | Détail |', '|---|---|---|', ...resultats.map(({ nom, reussi, note, raison = '' }) => `| ${nom} | ${reussi ? 'réussi' : '**échec**'} | ${(note ?? raison.split('\n')[0]).replaceAll('|', '/')} |`)].join('\n'), { flag: 'a' });
 // Une machine qui joue une seule situation répond d'elle ; la première a la sienne.

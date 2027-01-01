@@ -48,7 +48,7 @@ jobs:
         shell: pwsh
         run: node essai-windows.mjs --app "$env:APP" --dans "$env:RUNNER_TEMP/essai" --situation ${{ matrix.situation }}
       - name: Garder les captures
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: essai-${{ inputs.version }}-${{ matrix.situation }}
